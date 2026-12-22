@@ -41,6 +41,8 @@ jobs:
       # docker run, not a RUN layer: a BuildKit cache hit would skip the timing. bash, for
       # pipefail: a failing bench.sh fails the step, not only tee.
       - shell: bash
+        env:
+          TIERS: ${{ inputs.tiers }}
         run: |
           { echo '### Decode time of the tiles, ms per MB of output (lower is better)'; echo
             echo "CPU: $(docker run --rm zstd-bench:local sh -c "grep -m1 'model name' /proc/cpuinfo | cut -d: -f2")"; echo
@@ -55,7 +57,7 @@ jobs:
                 PATH=/tmp/v4:$PATH
               fi
               exec sh tests/parity/bench.sh'
-            if [ "${{ inputs.tiers }}" = true ]; then
+            if [ "$TIERS" = true ]; then
               echo; echo '### Rust with ZSTD_SIMD=scalar'; echo
               docker run --rm -e ZSTD_SIMD=scalar -e BENCH_ST=0 zstd-bench:local sh tests/parity/bench.sh
             fi; } | tee -a "$GITHUB_STEP_SUMMARY"
