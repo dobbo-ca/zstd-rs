@@ -162,6 +162,16 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,id=zs
     && RUSTFLAGS="-C target-cpu=x86-64-v4" cargo build --locked --release --example bench --target-dir target/v4 \
     && cp target/v4/release/examples/bench /usr/local/bin/bench-v4
 
+# The bench job loads only the two oracles, the two bench examples and their inputs: the toolchain
+# image of `bench` takes about half a minute to export and load. The tiles come from `bench`, where
+# mf.sh adds the multi-frame files.
+FROM debian:bookworm-slim AS bench-slim
+WORKDIR /src
+COPY --from=bench /usr/local/bin/oracle /usr/local/bin/oracle-v4 /usr/local/bin/bench /usr/local/bin/bench-v4 /usr/local/bin/
+COPY --from=bench /bench /bench
+COPY --from=bench /src/tests/data/tiles tests/data/tiles
+COPY tests/parity/bench.sh tests/parity/
+
 # PGO and BOLT (bench.yml, dispatch input `pgo`): the bench example built with cargo-pgo, first
 # with PGO (profile: the tiles), then PGO + BOLT (llvm-bolt from Debian's bolt-16; it works on the
 # linked binary, so its LLVM need not match rustc's). The profiles are written in this RUN only,
