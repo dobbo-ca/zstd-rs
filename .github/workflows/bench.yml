@@ -1,6 +1,5 @@
 name: bench
 on:
-  push: { branches: [main] }
   workflow_dispatch:
     inputs:
       profile: { description: 'Run the callgrind profile job instead of the bench', type: boolean, default: false }

@@ -1,7 +1,5 @@
 name: ci
 on:
-  pull_request: {}
-  push: { branches: [main] }
   workflow_dispatch: {}
   # /ci (pr.yml).
   workflow_call:
@@ -18,8 +16,7 @@ concurrency:
 jobs:
   # The checks run inside .github/ci/Dockerfile. The layers are saved to the Actions cache (one
   # scope per job).
-  # A pull_request run is only `test`; arm64, parity and miri also run on /ci, main and
-  # workflow_dispatch. The arm64 jobs run on native aarch64 runners.
+  # ci-cache.yml warms the tool layers on main. The arm64 jobs run on native aarch64 runners.
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -40,13 +37,10 @@ jobs:
           push: false
           outputs: type=cacheonly
           cache-from: type=gha,scope=zstd-rs-test
-          # Only main and dispatch runs export: a PR's cache is scoped to its ref, so no other PR
-          # could read it, and the export takes about two minutes. A /ci run (issue_comment) runs PR
-          # code and only reads the cache.
-          cache-to: ${{ github.event_name != 'pull_request' && github.event_name != 'issue_comment' && 'type=gha,mode=max,scope=zstd-rs-test' || '' }}
+          # A /ci run (issue_comment) runs PR code and only reads the cache.
+          cache-to: ${{ github.event_name != 'issue_comment' && 'type=gha,mode=max,scope=zstd-rs-test' || '' }}
 
   arm64:
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     steps:
@@ -69,7 +63,6 @@ jobs:
           cache-to: ${{ github.event_name != 'issue_comment' && 'type=gha,mode=max,scope=zstd-rs-arm64' || '' }}
 
   parity:
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -92,7 +85,6 @@ jobs:
           cache-to: ${{ github.event_name != 'issue_comment' && 'type=gha,mode=max,scope=zstd-rs-parity' || '' }}
 
   parity-arm64:
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     steps:
@@ -115,7 +107,6 @@ jobs:
           cache-to: ${{ github.event_name != 'issue_comment' && 'type=gha,mode=max,scope=zstd-rs-parity-arm64' || '' }}
 
   miri:
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:

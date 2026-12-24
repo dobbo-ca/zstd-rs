@@ -23,7 +23,8 @@ and `gen-decodecorpus.sh`.
 
 ## CI
 
-CI (`.github/workflows/ci.yml`, `.github/ci/Dockerfile`) runs, in the `test` job,
+A `/ci` comment on a PR runs CI (`.github/workflows/pr.yml`, `ci.yml`, `.github/ci/Dockerfile`):
+Semgrep and, unless only docs changed, the jobs below. In the `test` job,
 `cargo fmt --check`, clippy `-D warnings` (also for aarch64), the tests with and
 without `ZSTD_SIMD=scalar` (with the zstd CLI installed, and `ZSTD_REQUIRE_CLI=1` so they cannot
 skip) and an aarch64 release build. The `arm64` job runs the unit tests and the `conformance` and
