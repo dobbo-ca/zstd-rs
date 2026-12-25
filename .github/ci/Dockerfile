@@ -3,7 +3,10 @@
 # that compare the decoder with frames it writes; only the `ci-tools` stage installs it, so the
 # `arm64` stage skips those cases.
 # Every tool is installed in a stage before `COPY . .`, so a new commit does not install it again.
-FROM rust:1.99.1-bookworm AS toolchain
+# There is no official rust:1.101.0 image yet, so rustup installs the toolchain.
+FROM rust:1.100.1-bookworm AS toolchain
+ENV RUSTUP_TOOLCHAIN=1.101.0
+RUN rustup toolchain install 1.101.0 --profile minimal -c rustfmt,clippy
 RUN rustup component add rustfmt clippy && rustup target add aarch64-unknown-linux-gnu
 WORKDIR /src
 
