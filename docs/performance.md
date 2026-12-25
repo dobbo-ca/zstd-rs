@@ -40,8 +40,9 @@ Rust `-C target-cpu=x86-64-v4`) side by side; see [benchmarks.md](benchmarks.md)
 
 ## PGO and BOLT
 
-`bench.yml` with the `pgo` input builds the bench example with `cargo-pgo` (profile: the tiles),
-then with PGO and BOLT, and times each against the same Go oracle.
+A past measurement; the job that made it is no longer in this repository (Git history has it). It
+built the bench example with `cargo-pgo` (profile: the tiles), then with PGO and BOLT, and timed
+each against the same Go oracle.
 
 Result (AMD Ryzen 7 9800X3D; the machine was busy, so compare
 the ratios, not the ms/MB), Rust time over Go time, all 32 tiles, `decode_to_slice`:

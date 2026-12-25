@@ -172,28 +172,6 @@ COPY --from=bench /bench /bench
 COPY --from=bench /src/tests/data/tiles tests/data/tiles
 COPY tests/parity/bench.sh tests/parity/
 
-# PGO and BOLT (bench.yml, dispatch input `pgo`): the bench example built with cargo-pgo, first
-# with PGO (profile: the tiles), then PGO + BOLT (llvm-bolt from Debian's bolt-16; it works on the
-# linked binary, so its LLVM need not match rustc's). The profiles are written in this RUN only,
-# from a clean target, and the timing runs with `docker run`.
-FROM bench AS pgo
-RUN apt-get update && apt-get install -y --no-install-recommends bolt-16 \
-    && rm -rf /var/lib/apt/lists/* \
-    && ln -s /usr/lib/llvm-16/bin/llvm-bolt /usr/lib/llvm-16/bin/merge-fdata /usr/local/bin/ \
-    && ln -s /usr/lib/llvm-16/lib/libbolt_rt_*.a /usr/local/lib/ \
-    && rustup component add llvm-tools-preview \
-    && CARGO_NET_OFFLINE=false cargo install cargo-pgo --locked --version 0.2.9
-RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,id=zstd-rs-pgo-target,target=/src/target \
-    rm -rf target/pgo-profiles target/bolt-profiles \
-    && cargo pgo build -- --example bench \
-    && target/x86_64-unknown-linux-gnu/release/examples/bench tests/data/tiles 20 >/dev/null \
-    && cargo pgo optimize build -- --example bench \
-    && cp target/x86_64-unknown-linux-gnu/release/examples/bench /usr/local/bin/bench-pgo \
-    && cargo pgo bolt build --with-pgo -- --example bench \
-    && target/x86_64-unknown-linux-gnu/release/examples/bench-bolt-instrumented tests/data/tiles 20 >/dev/null \
-    && cargo pgo bolt optimize --with-pgo -- --example bench \
-    && cp target/x86_64-unknown-linux-gnu/release/examples/bench-bolt-optimized /usr/local/bin/bench-pgo-bolt
-
 # Profile (bench.yml, dispatch input `profile`): callgrind over the Rust bench (release with line
 # tables) and the Go oracle, a few tiles per class.
 FROM bench AS profile
