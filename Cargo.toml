@@ -2,7 +2,7 @@
 name = "zstd"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.99"
+rust-version = "1.101"
 license = "Apache-2.0"
 description = "Zstandard (RFC 8878) decoder tuned for WSI tiles, with a decoder for CZI zstd0/zstd1 subblocks. Rust port of github.com/dobbo-ca/zstd-go."
 publish = false
