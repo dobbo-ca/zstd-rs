@@ -1,6 +1,6 @@
 # Benchmark
 
-`.github/workflows/bench.yml` (`workflow_dispatch` and push to `main`, not required) runs
+`.github/workflows/bench.yml` (`workflow_dispatch`, not required) runs
 `oracle -bench` (Go) and `examples/bench.rs` (Rust) on `tests/data/tiles` and on the Huffman frames
 below in one container and prints the ratio per format and content to the job summary
 (`tests/parity/bench.sh`); both sides reuse

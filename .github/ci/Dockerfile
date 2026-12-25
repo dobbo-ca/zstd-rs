@@ -45,7 +45,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,id=zs
 RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,id=zstd-target,target=/src/target \
     ZSTD_SIMD=scalar cargo test --locked --lib --test conformance --test czi
 
-# Miri (ci.yml, off pull requests): the unit tests of the non-SIMD unsafe kernels, which are the raw-pointer
+# Miri (ci.yml): the unit tests of the non-SIMD unsafe kernels, which are the raw-pointer
 # copies of the sequence loop (`seqloop`, by its own tests and through `frame::tests`) and the
 # plain Huffman 4-stream kernels (`hufloop`, by its own tests). Miri
 # cannot run the SIMD intrinsics, so the interleave dispatch picks scalar under it (cfg(miri)); the
