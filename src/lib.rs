@@ -4,7 +4,8 @@
 //! Decode only: no dictionaries, no legacy formats, no streaming reader. The output of a decode
 //! that succeeds, and the class of the error of one that fails, equal zstd-go's, with these
 //! exceptions: [`Error::OutputLimit`] and [`Error::OutOfMemory`] have no Go counterpart (Go has no
-//! output limit), and the guess of a frame without a content size is cut to `max_output`. A
+//! output limit), the guess of a frame without a content size is cut to `max_output`, and the output
+//! buffer grows further than Go's (docs/go-differences.md, "Growth of the output"). A
 //! failed decode appends nothing. Every entry point takes [`Limits`] and a cancel flag, the
 //! constructors included: a decoder's fixed tables (about 200 KiB) must fit `max_alloc`.
 //!

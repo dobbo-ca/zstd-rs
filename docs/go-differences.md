@@ -20,7 +20,18 @@ zstd-go decodes the frames of an input one after another and uses no goroutines.
 decodes the frames of an input of several frames on up to `Limits::max_threads` threads when
 their output fits the buffer without growing ([threading.md](threading.md)). The output, the
 error (the one of the first frame that fails) and the `max_alloc` charges of the output buffer
-are Go's for every thread count; `max_threads = 1` is Go's serial loop.
+are the serial loop's for every thread count; `max_threads = 1` is that loop alone.
+
+## Growth of the output
+
+Where zstd-go fails and this crate decodes:
+
+- Go cuts each growth of the output to the end of the frame, so an input of many frames charges
+  its memory limit (and copies) a sum that grows with the square of the number of frames. Here the
+  buffer at least doubles for a frame after the first one with output, or takes what is left of
+  `max_alloc` ([limits.md](limits.md)). The charges of an input of one frame are Go's. Those of an
+  input of several frames differ, in rare cases to more than Go's (at most about four times the
+  output).
 
 ## Errors
 

@@ -426,3 +426,21 @@ fn failed_decode_restores_capacity() {
     assert!(v.is_empty());
     assert_eq!(v.capacity(), grown.capacity());
 }
+
+/// The growth is geometric over the frames of an input too: 64 frames of 128 KiB (8 MiB) fit `3 n`,
+/// and small frames after one that just passed a doubling fit the `4 n` of docs/limits.md.
+#[test]
+fn many_frames_grow_geometrically() {
+    let after_big = [rle_frame(65), rle_frame(1), rle_frame(1)].concat();
+    for (src, blocks, k) in [(rle_frame(1).repeat(64), 64, 3), (after_big, 67, 4)] {
+        let n = blocks << 17;
+        let limits = Limits {
+            max_alloc: k * n,
+            ..LIM
+        };
+        let mut dst = Vec::new();
+        let mut d = Decoder::new(&LIM).unwrap();
+        let r = d.decode_all_into(&mut dst, &src, &limits, &NO_CANCEL);
+        assert_eq!(r.map(|()| dst.len()), Ok(n));
+    }
+}

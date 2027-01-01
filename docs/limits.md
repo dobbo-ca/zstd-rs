@@ -12,7 +12,8 @@ Every entry point takes `&Limits` and a cancel flag.
   whole new size before it is allocated and the charges are summed, as zstd-go charges its
   `SetMemoryLimit` budget; the sum is an upper bound on the bytes held at any moment, so a call
   that would pass it fails with `AllocLimit` without allocating. An output of `n` bytes needs
-  between `n` and about `3 n`. It covers every allocation that grows with the input in one call:
+  between `n` and about `3 n`, and one of several frames up to about `4 n`. It covers every
+  allocation that grows with the input in one call:
   the output `Vec` of `decode_all_into`, czi's scratch buffer and, in `decode_all`, the decoder's
   tables (about 200 KiB). A `Decoder` or `czi::Decoder` checks its tables against the budget once,
   in `new`, and a call on a reused decoder does not charge them again. Likewise, a reused
@@ -53,7 +54,8 @@ Every entry point takes `&Limits` and a cancel flag.
 
 Go had only the process-wide `SetMemoryLimit` (default: none, or half of `GOMEMLIMIT`), so the
 defaults are finite: 1 GiB of output and 3 GiB of `max_alloc` (the 3 is the `3 n` above). The
-charge is Go's: every reallocation of the output buffer adds its whole new size, and the sum may
+charge is Go's (but see the end of this section for inputs of several frames): every
+reallocation of the output buffer adds its whole new size, and the sum may
 not pass `max_alloc`. That counts the old buffer while it is copied, so the peak is within
 `max_alloc`. A frame without a content size only guesses its size (32 times the input, then
 doubling), and Go charges the guess, so does this crate: a 4 MiB output behind 128 MiB of input is
@@ -70,3 +72,8 @@ the output of a zstd0/zstd1 payload passes `dst`, it moves to a buffer that grow
 size, each growth charged, and the first frame (in `dst`) costs nothing, as in Go, where the
 growth starts from `cap(dst)`. A `Vec` that a failed `decode_all_into` leaves has the capacity Go's
 returned slice has (the original, or what the frames before the failing one grew).
+
+One growth is not Go's ([go-differences.md](go-differences.md)). Go cuts each growth to the end of
+the frame, which charges the whole output again for each frame: 222 frames of 128 KiB (28 MiB) pass
+3 GiB. Here a frame after the first that produced output at least doubles the buffer, or takes what is
+left of `max_alloc`, and the buffer may end up to twice as large as the output.

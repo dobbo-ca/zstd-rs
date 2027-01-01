@@ -261,13 +261,14 @@ impl Out<'_> {
         room: usize,
         limit: usize,
         hint: usize,
+        later: bool,
         out_max: usize,
         limits: &Limits,
     ) -> Result<usize, Error> {
         match self {
-            Out::Grow(v, charged, ext) => {
-                grow_out(v, charged, ext, op, room, limit, hint, out_max, limits)
-            }
+            Out::Grow(v, charged, ext) => grow_out(
+                v, charged, ext, op, room, limit, hint, later, out_max, limits,
+            ),
             Out::Fixed(_) => Err(Error::OutputLimit),
             Out::Spill(s, v) => {
                 let (mut charged, mut ext) = (0, s.len());
@@ -279,6 +280,7 @@ impl Out<'_> {
                     room,
                     limit,
                     hint,
+                    later,
                     out_max,
                     limits,
                 )?;
@@ -326,7 +328,9 @@ impl Decoder {
                 }
                 continue;
             }
-            let (end, n) = self.decode_frame(out, op, src, limits, cancel, out_max, on_block)?;
+            let later = op > start;
+            let (end, n) =
+                self.decode_frame(out, op, later, src, limits, cancel, out_max, on_block)?;
             op = end;
             self.kept = out.ext();
             src = &src[n..];
@@ -497,6 +501,7 @@ impl Decoder {
             let (end, read) = self.decode_frame(
                 &mut Out::Fixed(f),
                 0,
+                false,
                 s,
                 limits,
                 cancel,
@@ -512,11 +517,12 @@ impl Decoder {
     }
 
     /// Decodes one frame from `src` to `out[base..]` and returns where the output ends and the
-    /// bytes read.
+    /// bytes read. `later`: this call has written output before this frame.
     fn decode_frame<F: FnMut(&[u8])>(
         &mut self,
         out: &mut Out,
         base: usize,
+        later: bool,
         src: &[u8],
         limits: &Limits,
         cancel: &AtomicBool,
@@ -591,7 +597,7 @@ impl Decoder {
             }
             let room = if btype == 2 { bsm } else { rsize }; // a compressed block's size is known only after decoding
             if avail - op < room && avail < limit {
-                avail = out.grow(op, room, limit, hint, out_max, limits)?;
+                avail = out.grow(op, room, limit, hint, later, out_max, limits)?;
             }
             // Initialize what this block can write: all of `avail` for a compressed block of a frame
             // with a content size (its output is not bounded by the block size), else a block and
@@ -739,6 +745,10 @@ impl Decoder {
 /// the sum may not pass `max_alloc`: the old buffer and the new one are live together while the
 /// copy runs. The guess (`hint`, doubling) is cut to `out_max` plus the wildcopy slack, since
 /// output past `max_output` is an error (Go has no such limit), but never below `need`.
+///
+/// Go cuts the growth to the end of the frame (`limit`) too. For a `later` frame that would charge
+/// the whole output again for each small frame, a sum that grows with the square of the number of
+/// frames, so there the buffer at least doubles, or takes what is left of `max_alloc`.
 fn grow_out(
     out: &mut Vec<u8>,
     charged: &mut usize,
@@ -747,23 +757,27 @@ fn grow_out(
     room: usize,
     limit: usize,
     hint: usize,
+    later: bool,
     out_max: usize,
     limits: &Limits,
 ) -> Result<usize, Error> {
     let need = op.saturating_add(room).saturating_add(WILDCOPY_SLACK);
-    let n = (2 * *ext).max(need).max(64 << 10).max(hint);
-    let n = n
-        .min(out_max.saturating_add(WILDCOPY_SLACK))
-        .max(need)
-        .min(limit);
-    if n > limits.max_alloc.saturating_sub(*charged) {
+    let out_max = out_max.saturating_add(WILDCOPY_SLACK);
+    let left = limits.max_alloc.saturating_sub(*charged);
+    let twice = 2 * *ext;
+    let guess = twice.max(need).max(64 << 10).max(hint);
+    let mut n = guess.min(out_max).max(need).min(limit);
+    if later {
+        n = n.max(twice.min(out_max).min(left));
+    }
+    if n > left {
         return Err(Error::AllocLimit);
     }
     out.try_reserve_exact(n - out.len())
         .map_err(|_| Error::OutOfMemory)?;
     *charged += n;
     *ext = n;
-    Ok(n)
+    Ok(n.min(limit))
 }
 
 #[cfg(test)]
