@@ -15,7 +15,9 @@ stages `go-oracle`, `go-run`, `parity`) runs:
 4. `tests/parity/diff.sh /go-out /rust-out` (`diff -rq`, with a summary of the differences) must be empty.
    It compares about 32,000 inputs and as many `.res` files (one per input, every operation in it); the stage fails first if `/inputs`
    has fewer than 30,000 files or `/go-out` fewer than 30,000, so an empty tree cannot pass. A
-   difference is a bug in the Rust port, never in the oracle.
+   difference is a bug in the Rust port, never in the oracle, except for the 4 files in
+   `tests/parity/known-differences.txt`, which the script leaves out
+   ([go-differences.md](go-differences.md), "Growth of the output").
 5. The same Rust oracle runs again with `ZSTD_SIMD=scalar`, diffed against `/go-out`. The
    `parity-arm64` job (stage `parity-arm64`) runs steps 1 to 4 on a native aarch64 runner (NEON,
    with the Go oracle built there too): the SIMD tiers are compared with Go, the czi hi/lo corpus

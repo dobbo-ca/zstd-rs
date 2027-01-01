@@ -73,7 +73,9 @@ size, each growth charged, and the first frame (in `dst`) costs nothing, as in G
 growth starts from `cap(dst)`. A `Vec` that a failed `decode_all_into` leaves has the capacity Go's
 returned slice has (the original, or what the frames before the failing one grew).
 
-One growth is not Go's ([go-differences.md](go-differences.md)). Go cuts each growth to the end of
+Two growths are not Go's ([go-differences.md](go-differences.md)). Go cuts each growth to the end of
 the frame, which charges the whole output again for each frame: 222 frames of 128 KiB (28 MiB) pass
 3 GiB. Here a frame after the first that produced output at least doubles the buffer, or takes what is
-left of `max_alloc`, and the buffer may end up to twice as large as the output.
+left of `max_alloc`, and the buffer may end up to twice as large as the output. And a compressed block
+of a frame with a content size that runs out of room grows the buffer, charged as any growth, and is
+decoded again.

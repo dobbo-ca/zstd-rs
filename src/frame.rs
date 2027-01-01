@@ -30,6 +30,8 @@ const BAD_HEADER: Error = Error::Corrupt("bad frame header");
 const BAD_BLOCK: Error = Error::Corrupt("bad block");
 const BAD_SEQUENCES: Error = Error::Corrupt("bad sequences section");
 const BAD_SIZE: Error = Error::Corrupt("content size mismatch");
+/// A compressed block that decodes to more than the output has room for: the room may still grow.
+pub(crate) const NO_ROOM: Error = Error::Corrupt("block does not fit the output");
 
 struct FrameHeader {
     /// Header bytes.
@@ -602,7 +604,7 @@ impl Decoder {
             // Initialize what this block can write: all of `avail` for a compressed block of a frame
             // with a content size (its output is not bounded by the block size), else a block and
             // the wildcopy slack.
-            let init = match btype {
+            let mut init = match btype {
                 2 if !stream => avail,
                 2 => avail.min(op + bsm + WILDCOPY_SLACK),
                 _ => avail.min(op.saturating_add(rsize)),
@@ -624,15 +626,30 @@ impl Decoder {
                     op += rsize;
                 }
                 _ => {
-                    let n = self.decode_block(
-                        &mut out[..init],
-                        op,
-                        base,
-                        bsm,
-                        max_out,
-                        &src[ip..ip + size],
-                        cancel,
-                    )?;
+                    // A frame with a content size does not bound a block to `room`. One that runs out
+                    // of room before `limit` decodes again into an output of twice the size or
+                    // more (`limit` at most), so all the attempts cost about twice the last one.
+                    // A failed attempt leaves nothing the next one sees: `decode_block` sets
+                    // `rep` at its end, and the tables are read again from the block.
+                    let n = loop {
+                        match self.decode_block(
+                            &mut out[..init],
+                            op,
+                            base,
+                            bsm,
+                            max_out,
+                            &src[ip..ip + size],
+                            cancel,
+                        ) {
+                            Err(NO_ROOM) if !stream && avail < limit => {
+                                let room = avail - op + 1;
+                                avail = out.grow(op, room, limit, hint, later, out_max, limits)?;
+                                init = avail;
+                                out.init_to(init, cancel)?;
+                            }
+                            r => break r?,
+                        }
+                    };
                     op += n;
                     if op > out_max {
                         return Err(Error::OutputLimit);
@@ -665,6 +682,7 @@ impl Decoder {
     /// Ports `ZSTD_decompressBlock_internal` for a compressed block written to `out[op..]`. `base`
     /// is the start of the frame in `out`, `bsm` the frame's block size limit and `max_out` the
     /// most bytes the block may decode to. It returns the decoded size.
+    /// `NO_ROOM` is an output that does not fit `out`, as far as it was decoded.
     fn decode_block(
         &mut self,
         out: &mut [u8],
@@ -728,7 +746,7 @@ impl Decoder {
         }
         let last = lit_size - lp;
         if last > out.len() - end {
-            return Err(BAD_SEQUENCES);
+            return Err(NO_ROOM);
         }
         out[end..end + last].copy_from_slice(&lits[lp..lit_size]);
         end += last;

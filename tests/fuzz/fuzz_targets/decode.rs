@@ -36,8 +36,8 @@ fuzz_target!(|src: &[u8]| {
         .unwrap()
         .decode_all_into(&mut fresh, src, &LIMITS, &NO);
     assert_eq!(r, r2, "shared and fresh decoder");
-    // As in Go, the growth steps follow cap(dst), so a prefix may change the room a corrupt frame
-    // gets: only a success is compared.
+    // As in Go, the growth steps follow cap(dst), so a prefix may change what max_alloc is charged:
+    // only a success is compared.
     let mut pre = b"pre".to_vec();
     let r3 = Decoder::new(&Limits::default())
         .unwrap()

@@ -444,3 +444,37 @@ fn many_frames_grow_geometrically() {
         assert_eq!(r.map(|()| dst.len()), Ok(n));
     }
 }
+
+/// A frame with a content size does not bound a compressed block to 128 KiB (libzstd's one-shot
+/// `ZSTD_decompress` accepts this frame): it decodes whatever room `dst` has to begin with.
+#[test]
+fn big_compressed_block_in_any_dst() {
+    // 16 sequences that each copy 1 literal and then 65539 bytes at offset 1.
+    let n = 16 * 65540;
+    let mut src = vec![0x28, 0xB5, 0x2F, 0xFD, 0xA0];
+    src.extend_from_slice(&(n as u32).to_le_bytes());
+    src.extend_from_slice(&[(55 << 3 | 5) as u8, (55 >> 5) as u8, 0]); // last, compressed, 55 bytes
+    src.push(16 << 3); // 16 raw literals
+    src.extend_from_slice(&[7; 16]);
+    src.extend_from_slice(&[16, 0x54, 1, 0, 52]); // 16 sequences, RLE: ll code 1, of 0, ml 52
+    src.extend_from_slice(&[0; 32]); // the extra bits of the match lengths
+    src.push(1); // the end mark of the bitstream
+    let want = vec![7u8; n];
+
+    let mut d = Decoder::new(&LIM).unwrap();
+    let mut buf = vec![0; n];
+    assert_eq!(d.decode_to_slice(&mut buf, &src, &LIM, &NO_CANCEL), Ok(n));
+    assert!(buf == want);
+    // czi cuts a frame larger than dst.
+    let mut c = zstd::czi::Decoder::new(&LIM).unwrap();
+    let cut = c.decode(
+        &mut buf[..n - 2],
+        &src,
+        zstd::czi::ZSTD0,
+        zstd::czi::GRAY16,
+        &LIM,
+        &NO_CANCEL,
+    );
+    let all = zstd::decode_all(&src, &LIM, &NO_CANCEL).map(|v| v == want);
+    assert_eq!((all, cut), (Ok(true), Ok(())));
+}

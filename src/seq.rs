@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::Decoder;
 use crate::bits::{BitReader, highbit, read_ncount, spread_symbols};
 use crate::error::Error;
+use crate::frame::NO_ROOM;
 use crate::seqloop::seq_loop;
 
 // A table cell is one `ZSTD_seqSymbol`: next_state 0..15 | add_bits 16..23 | nb_bits 24..31 |
@@ -457,8 +458,11 @@ impl SeqState<'_> {
     /// match end.
     fn exec_end(&mut self, ll: u64, ml: u64, off: u64) -> Result<(), Error> {
         let (out, op) = (&mut *self.out, self.op);
-        if ll + ml > (out.len() - op) as u64 || ll > (self.lit_end - self.lp) as u64 {
+        if ll > (self.lit_end - self.lp) as u64 {
             return Err(Error::Corrupt("bad sequences section"));
+        }
+        if ll + ml > (out.len() - op) as u64 {
+            return Err(NO_ROOM);
         }
         let o_lit_end = op + ll as usize;
         out[op..o_lit_end].copy_from_slice(&self.lits[self.lp..self.lp + ll as usize]);

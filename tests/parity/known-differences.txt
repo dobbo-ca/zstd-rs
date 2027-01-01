@@ -1,0 +1,9 @@
+# Inputs whose .res differs from Go's on purpose (docs/go-differences.md): a frame with a content
+# size whose compressed block needs more room than the buffer has. Go fails with a corrupt-input
+# error that depends on the capacity of dst.
+# `cap` and `again` decode, as `room` does on both sides.
+fx-decodecorpus_cs15_z000002~w00.zst.res
+fx-decodecorpus_cs16_z000001~w08.zst.res
+# At the 1 MiB limit the growth does not fit the budget: memory-limit, not corrupt.
+seed-201ac5f139687fba.czi.res
+seed-fe0725bd70a09a19.czi.res
