@@ -106,7 +106,7 @@ impl Decoder {
         }
         let inp = &src[lh_size..lh_size + c_size];
         let out = &mut self.lit[..lit_size];
-        let t = &mut self.huf;
+        let [t] = &mut *self.huf;
         let ok = if lit_type == 3 {
             if single {
                 t.decode_1x(out, inp)

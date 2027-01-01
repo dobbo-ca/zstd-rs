@@ -119,8 +119,8 @@ pub(crate) struct Tables<'a> {
 }
 
 impl SeqTables {
-    pub fn new() -> Box<Self> {
-        let mut t = Box::new(Self {
+    pub fn new() -> Self {
+        let mut t = Self {
             ll: [0; 1 << 9],
             ml: [0; 1 << 9],
             of: [0; 1 << 8],
@@ -130,7 +130,7 @@ impl SeqTables {
             ll_t: UNSET,
             ml_t: UNSET,
             of_t: UNSET,
-        });
+        };
         build_seq_table(&mut t.ll_def, &LL_NORM, 35, 6, &LL_BASE, &LL_BITS);
         build_seq_table(&mut t.ml_def, &ML_NORM, 52, 6, &ML_BASE, &ML_BITS);
         build_seq_table(&mut t.of_def, &OF_NORM, 28, 5, &OF_BASE, &OF_BITS);
@@ -281,7 +281,7 @@ impl Decoder {
         }
         let modes = src[ip];
         ip += 1;
-        let t = &mut *self.seq;
+        let [t] = &mut *self.seq;
         let fse_ok = self.fse_ok;
         let k = build_seq(
             modes >> 6,

@@ -682,7 +682,7 @@ impl Decoder {
             LitSrc::Blk(off) => &sec[off..],
         };
         if nb_seq > 0 {
-            let t = self.seq.tables();
+            let t = self.seq[0].tables();
             let mut br = BitReader::new(&blk[n..]).ok_or(BAD_SEQUENCES)?;
             let ll_s = br.read(t.ll_log) as usize;
             br.reload();

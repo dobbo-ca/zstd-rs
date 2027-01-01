@@ -496,7 +496,7 @@ mod tests {
                 continue;
             }
             d.fse_ok = true;
-            let t = d.seq.tables();
+            let t = d.seq[0].tables();
             let mut bs: Vec<u8> = (0..1 + rand(&mut st, 300))
                 .map(|_| rand(&mut st, 256) as u8)
                 .collect();

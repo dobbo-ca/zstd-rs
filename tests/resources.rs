@@ -26,6 +26,10 @@ static TASKS: AtomicUsize = AtomicUsize::new(0);
 /// The most threads one measured call used, by the OS count.
 static MOST: AtomicUsize = AtomicUsize::new(0);
 
+/// How many allocations succeed before one is refused; `usize::MAX`, which a refusal sets again, is
+/// never.
+static REFUSE: AtomicUsize = AtomicUsize::new(usize::MAX);
+
 thread_local! {
     static SEEN: Cell<bool> = const { Cell::new(false) };
 }
@@ -35,6 +39,10 @@ thread_local! {
 // `dealloc`, so a growing buffer counts its old and new size together, as the budget does.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        let left = |n: usize| (n != usize::MAX).then(|| n.wrapping_sub(1));
+        if REFUSE.try_update(Relaxed, Relaxed, left) == Ok(0) {
+            return std::ptr::null_mut();
+        }
         if ARMED.load(Relaxed) && SEEN.try_with(|s| !s.replace(true)).unwrap_or(false) {
             THREADS.fetch_add(1, Relaxed);
         }
@@ -136,7 +144,22 @@ fn rle_frame(c: u8, n: usize, fcs: bool) -> Vec<u8> {
     f
 }
 
+/// `Decoder::new` is `OutOfMemory`, not an abort, whichever of its allocations is refused.
+fn new_reports_out_of_memory() {
+    let limits = Limits::default();
+    for n in 0.. {
+        REFUSE.store(n, Relaxed);
+        let r = Decoder::new(&limits).map(|_| ());
+        if REFUSE.swap(usize::MAX, Relaxed) != usize::MAX {
+            assert!(n > 0, "nothing was refused");
+            break; // it makes n allocations or fewer
+        }
+        assert_eq!(r, Err(Error::OutOfMemory), "allocation {n} refused");
+    }
+}
+
 fn main() {
+    new_reports_out_of_memory();
     let dir = format!("{}/tests/data/tiles", env!("CARGO_MANIFEST_DIR"));
     let mut inputs: Vec<(String, Vec<u8>, Vec<u8>)> = Vec::new(); // name, frames, expected output
     let mut names: Vec<_> = std::fs::read_dir(&dir)

@@ -126,8 +126,8 @@ const TABLES: usize = LIT + size_of::<HufTable>() + size_of::<SeqTables>();
 pub struct Decoder {
     /// Literals regenerated for the current block, plus wildcopy read slack.
     lit: Vec<u8>,
-    huf: Box<HufTable>,
-    seq: Box<SeqTables>,
+    huf: Box<[HufTable; 1]>,
+    seq: Box<[SeqTables; 1]>,
     rep: [u64; 3],
     /// A Huffman table exists for treeless literals.
     lit_ok: bool,
@@ -158,8 +158,8 @@ impl Decoder {
         lit.resize(LIT, 0);
         Ok(Self {
             lit,
-            huf: HufTable::new(),
-            seq: SeqTables::new(),
+            huf: try_box(HufTable::new())?,
+            seq: try_box(SeqTables::new())?,
             rep: [1, 4, 8],
             lit_ok: false,
             fse_ok: false,
@@ -284,4 +284,12 @@ pub fn decode_all(src: &[u8], limits: &Limits, cancel: &AtomicBool) -> Result<Ve
     let mut dst = Vec::new();
     Decoder::new(limits)?.decode_into(&mut dst, src, limits, cancel, TABLES)?;
     Ok(dst)
+}
+
+/// A table in a box of its own, or [`Error::OutOfMemory`] where `Box::new` would abort.
+fn try_box<T>(t: T) -> Result<Box<[T; 1]>, Error> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(1).map_err(|_| Error::OutOfMemory)?;
+    v.push(t);
+    v.try_into().map_err(|_| Error::OutOfMemory)
 }
