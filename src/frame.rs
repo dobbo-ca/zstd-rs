@@ -630,7 +630,7 @@ impl Decoder {
                     // of room before `limit` decodes again into an output of twice the size or
                     // more (`limit` at most), so all the attempts cost about twice the last one.
                     // A failed attempt leaves nothing the next one sees: `decode_block` sets
-                    // `rep` at its end, and the tables are read again from the block.
+                    // `rep` only once the block fits, and the tables are read again from the block.
                     let n = loop {
                         match self.decode_block(
                             &mut out[..init],
@@ -698,6 +698,7 @@ impl Decoder {
         let (nb_seq, n) = self.decode_seq_headers(blk)?;
         let mut end = op;
         let mut lp = 0;
+        let mut rep = self.rep;
         if nb_seq > 0 {
             self.fse_ok = true;
         }
@@ -722,7 +723,7 @@ impl Decoder {
                 ll_s,
                 ml_s,
                 of_s,
-                rep: self.rep,
+                rep,
                 nb_seq,
                 out: &mut *out,
                 op,
@@ -740,7 +741,7 @@ impl Decoder {
             if !s.br.finished() {
                 return Err(BAD_SEQUENCES);
             }
-            self.rep = s.rep;
+            rep = s.rep;
             end = s.op;
             lp = s.lp;
         }
@@ -748,6 +749,7 @@ impl Decoder {
         if last > out.len() - end {
             return Err(NO_ROOM);
         }
+        self.rep = rep; // not before: after `NO_ROOM` the block is decoded again
         out[end..end + last].copy_from_slice(&lits[lp..lit_size]);
         end += last;
         // Checked once per block, as the streaming libzstd decoder does.

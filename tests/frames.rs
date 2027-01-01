@@ -478,3 +478,29 @@ fn big_compressed_block_in_any_dst() {
     let all = zstd::decode_all(&src, &LIM, &NO_CANCEL).map(|v| v == want);
     assert_eq!((all, cut), (Ok(true), Ok(())));
 }
+
+/// A block that is decoded again starts from the repeat offsets of the block before it: here the
+/// match fits the first growth of `dst` and the literals after it do not.
+#[test]
+fn big_compressed_block_keeps_repeat_offsets() {
+    // 8 literals, 131000 bytes at the second repeat offset (4), 200 literals.
+    let lits: Vec<u8> = (1..=208).collect();
+    let mut want = lits[..8].to_vec();
+    want.extend(lits[4..8].iter().cycle().take(131_000));
+    want.extend_from_slice(&lits[8..]);
+    let mut src = vec![0x28, 0xB5, 0x2F, 0xFD, 0xA0];
+    src.extend_from_slice(&(want.len() as u32).to_le_bytes());
+    src.extend_from_slice(&[(218 << 3 | 5) as u8, (218 >> 5) as u8, 0]); // last, compressed, 218 bytes
+    src.extend_from_slice(&[4, 208 >> 4]); // 208 raw literals
+    src.extend_from_slice(&lits);
+    src.extend_from_slice(&[1, 0x54, 8, 1, 52]); // 1 sequence, RLE: ll code 8, of 1, ml 52
+    // The end mark, a 0 bit for the offset, 16 extra bits of the match length.
+    src.extend_from_slice(&(1u32 << 17 | (131_000 - 65_539)).to_le_bytes()[..3]);
+
+    let mut buf = vec![0; want.len()];
+    let mut d = Decoder::new(&LIM).unwrap();
+    let r = d.decode_to_slice(&mut buf, &src, &LIM, &NO_CANCEL);
+    assert_eq!((r, buf == want), (Ok(want.len()), true));
+    let all = zstd::decode_all(&src, &LIM, &NO_CANCEL).map(|v| v == want);
+    assert_eq!(all, Ok(true));
+}
