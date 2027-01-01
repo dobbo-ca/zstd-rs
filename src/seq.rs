@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::Decoder;
 use crate::bits::{BitReader, highbit, read_ncount, spread_symbols};
 use crate::error::Error;
+use crate::frame::NO_ROOM;
 use crate::seqloop::seq_loop;
 
 // A table cell is one `ZSTD_seqSymbol`: next_state 0..15 | add_bits 16..23 | nb_bits 24..31 |
@@ -119,8 +120,8 @@ pub(crate) struct Tables<'a> {
 }
 
 impl SeqTables {
-    pub fn new() -> Box<Self> {
-        let mut t = Box::new(Self {
+    pub fn new() -> Self {
+        let mut t = Self {
             ll: [0; 1 << 9],
             ml: [0; 1 << 9],
             of: [0; 1 << 8],
@@ -130,7 +131,7 @@ impl SeqTables {
             ll_t: UNSET,
             ml_t: UNSET,
             of_t: UNSET,
-        });
+        };
         build_seq_table(&mut t.ll_def, &LL_NORM, 35, 6, &LL_BASE, &LL_BITS);
         build_seq_table(&mut t.ml_def, &ML_NORM, 52, 6, &ML_BASE, &ML_BITS);
         build_seq_table(&mut t.of_def, &OF_NORM, 28, 5, &OF_BASE, &OF_BITS);
@@ -281,7 +282,7 @@ impl Decoder {
         }
         let modes = src[ip];
         ip += 1;
-        let t = &mut *self.seq;
+        let [t] = &mut *self.seq;
         let fse_ok = self.fse_ok;
         let k = build_seq(
             modes >> 6,
@@ -457,8 +458,11 @@ impl SeqState<'_> {
     /// match end.
     fn exec_end(&mut self, ll: u64, ml: u64, off: u64) -> Result<(), Error> {
         let (out, op) = (&mut *self.out, self.op);
-        if ll + ml > (out.len() - op) as u64 || ll > (self.lit_end - self.lp) as u64 {
+        if ll > (self.lit_end - self.lp) as u64 {
             return Err(Error::Corrupt("bad sequences section"));
+        }
+        if ll + ml > (out.len() - op) as u64 {
+            return Err(NO_ROOM);
         }
         let o_lit_end = op + ll as usize;
         out[op..o_lit_end].copy_from_slice(&self.lits[self.lp..self.lp + ll as usize]);

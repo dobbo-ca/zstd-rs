@@ -30,6 +30,8 @@ const BAD_HEADER: Error = Error::Corrupt("bad frame header");
 const BAD_BLOCK: Error = Error::Corrupt("bad block");
 const BAD_SEQUENCES: Error = Error::Corrupt("bad sequences section");
 const BAD_SIZE: Error = Error::Corrupt("content size mismatch");
+/// A compressed block that decodes to more than the output has room for: the room may still grow.
+pub(crate) const NO_ROOM: Error = Error::Corrupt("block does not fit the output");
 
 struct FrameHeader {
     /// Header bytes.
@@ -261,13 +263,14 @@ impl Out<'_> {
         room: usize,
         limit: usize,
         hint: usize,
+        later: bool,
         out_max: usize,
         limits: &Limits,
     ) -> Result<usize, Error> {
         match self {
-            Out::Grow(v, charged, ext) => {
-                grow_out(v, charged, ext, op, room, limit, hint, out_max, limits)
-            }
+            Out::Grow(v, charged, ext) => grow_out(
+                v, charged, ext, op, room, limit, hint, later, out_max, limits,
+            ),
             Out::Fixed(_) => Err(Error::OutputLimit),
             Out::Spill(s, v) => {
                 let (mut charged, mut ext) = (0, s.len());
@@ -279,6 +282,7 @@ impl Out<'_> {
                     room,
                     limit,
                     hint,
+                    later,
                     out_max,
                     limits,
                 )?;
@@ -326,7 +330,9 @@ impl Decoder {
                 }
                 continue;
             }
-            let (end, n) = self.decode_frame(out, op, src, limits, cancel, out_max, on_block)?;
+            let later = op > start;
+            let (end, n) =
+                self.decode_frame(out, op, later, src, limits, cancel, out_max, on_block)?;
             op = end;
             self.kept = out.ext();
             src = &src[n..];
@@ -497,6 +503,7 @@ impl Decoder {
             let (end, read) = self.decode_frame(
                 &mut Out::Fixed(f),
                 0,
+                false,
                 s,
                 limits,
                 cancel,
@@ -512,11 +519,12 @@ impl Decoder {
     }
 
     /// Decodes one frame from `src` to `out[base..]` and returns where the output ends and the
-    /// bytes read.
+    /// bytes read. `later`: this call has written output before this frame.
     fn decode_frame<F: FnMut(&[u8])>(
         &mut self,
         out: &mut Out,
         base: usize,
+        later: bool,
         src: &[u8],
         limits: &Limits,
         cancel: &AtomicBool,
@@ -591,12 +599,12 @@ impl Decoder {
             }
             let room = if btype == 2 { bsm } else { rsize }; // a compressed block's size is known only after decoding
             if avail - op < room && avail < limit {
-                avail = out.grow(op, room, limit, hint, out_max, limits)?;
+                avail = out.grow(op, room, limit, hint, later, out_max, limits)?;
             }
             // Initialize what this block can write: all of `avail` for a compressed block of a frame
             // with a content size (its output is not bounded by the block size), else a block and
             // the wildcopy slack.
-            let init = match btype {
+            let mut init = match btype {
                 2 if !stream => avail,
                 2 => avail.min(op + bsm + WILDCOPY_SLACK),
                 _ => avail.min(op.saturating_add(rsize)),
@@ -618,15 +626,30 @@ impl Decoder {
                     op += rsize;
                 }
                 _ => {
-                    let n = self.decode_block(
-                        &mut out[..init],
-                        op,
-                        base,
-                        bsm,
-                        max_out,
-                        &src[ip..ip + size],
-                        cancel,
-                    )?;
+                    // A frame with a content size does not bound a block to `room`. One that runs out
+                    // of room before `limit` decodes again into an output of twice the size or
+                    // more (`limit` at most), so all the attempts cost about twice the last one.
+                    // A failed attempt leaves nothing the next one sees: `decode_block` sets
+                    // `rep` only once the block fits, and the tables are read again from the block.
+                    let n = loop {
+                        match self.decode_block(
+                            &mut out[..init],
+                            op,
+                            base,
+                            bsm,
+                            max_out,
+                            &src[ip..ip + size],
+                            cancel,
+                        ) {
+                            Err(NO_ROOM) if !stream && avail < limit => {
+                                let room = avail - op + 1;
+                                avail = out.grow(op, room, limit, hint, later, out_max, limits)?;
+                                init = avail;
+                                out.init_to(init, cancel)?;
+                            }
+                            r => break r?,
+                        }
+                    };
                     op += n;
                     if op > out_max {
                         return Err(Error::OutputLimit);
@@ -659,6 +682,7 @@ impl Decoder {
     /// Ports `ZSTD_decompressBlock_internal` for a compressed block written to `out[op..]`. `base`
     /// is the start of the frame in `out`, `bsm` the frame's block size limit and `max_out` the
     /// most bytes the block may decode to. It returns the decoded size.
+    /// `NO_ROOM` is an output that does not fit `out`, as far as it was decoded.
     fn decode_block(
         &mut self,
         out: &mut [u8],
@@ -674,6 +698,7 @@ impl Decoder {
         let (nb_seq, n) = self.decode_seq_headers(blk)?;
         let mut end = op;
         let mut lp = 0;
+        let mut rep = self.rep;
         if nb_seq > 0 {
             self.fse_ok = true;
         }
@@ -682,7 +707,7 @@ impl Decoder {
             LitSrc::Blk(off) => &sec[off..],
         };
         if nb_seq > 0 {
-            let t = self.seq.tables();
+            let t = self.seq[0].tables();
             let mut br = BitReader::new(&blk[n..]).ok_or(BAD_SEQUENCES)?;
             let ll_s = br.read(t.ll_log) as usize;
             br.reload();
@@ -698,7 +723,7 @@ impl Decoder {
                 ll_s,
                 ml_s,
                 of_s,
-                rep: self.rep,
+                rep,
                 nb_seq,
                 out: &mut *out,
                 op,
@@ -716,14 +741,15 @@ impl Decoder {
             if !s.br.finished() {
                 return Err(BAD_SEQUENCES);
             }
-            self.rep = s.rep;
+            rep = s.rep;
             end = s.op;
             lp = s.lp;
         }
         let last = lit_size - lp;
         if last > out.len() - end {
-            return Err(BAD_SEQUENCES);
+            return Err(NO_ROOM);
         }
+        self.rep = rep; // not before: after `NO_ROOM` the block is decoded again
         out[end..end + last].copy_from_slice(&lits[lp..lit_size]);
         end += last;
         // Checked once per block, as the streaming libzstd decoder does.
@@ -739,6 +765,10 @@ impl Decoder {
 /// the sum may not pass `max_alloc`: the old buffer and the new one are live together while the
 /// copy runs. The guess (`hint`, doubling) is cut to `out_max` plus the wildcopy slack, since
 /// output past `max_output` is an error (Go has no such limit), but never below `need`.
+///
+/// Go cuts the growth to the end of the frame (`limit`) too. For a `later` frame that would charge
+/// the whole output again for each small frame, a sum that grows with the square of the number of
+/// frames, so there the buffer at least doubles, or takes what is left of `max_alloc`.
 fn grow_out(
     out: &mut Vec<u8>,
     charged: &mut usize,
@@ -747,23 +777,27 @@ fn grow_out(
     room: usize,
     limit: usize,
     hint: usize,
+    later: bool,
     out_max: usize,
     limits: &Limits,
 ) -> Result<usize, Error> {
     let need = op.saturating_add(room).saturating_add(WILDCOPY_SLACK);
-    let n = (2 * *ext).max(need).max(64 << 10).max(hint);
-    let n = n
-        .min(out_max.saturating_add(WILDCOPY_SLACK))
-        .max(need)
-        .min(limit);
-    if n > limits.max_alloc.saturating_sub(*charged) {
+    let out_max = out_max.saturating_add(WILDCOPY_SLACK);
+    let left = limits.max_alloc.saturating_sub(*charged);
+    let twice = 2 * *ext;
+    let guess = twice.max(need).max(64 << 10).max(hint);
+    let mut n = guess.min(out_max).max(need).min(limit);
+    if later {
+        n = n.max(twice.min(out_max).min(left));
+    }
+    if n > left {
         return Err(Error::AllocLimit);
     }
     out.try_reserve_exact(n - out.len())
         .map_err(|_| Error::OutOfMemory)?;
     *charged += n;
     *ext = n;
-    Ok(n)
+    Ok(n.min(limit))
 }
 
 #[cfg(test)]

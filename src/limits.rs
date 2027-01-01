@@ -13,7 +13,8 @@ pub struct Limits {
     /// buffer is charged its whole new size and the charges are summed, so the old buffer is
     /// counted while it is copied. That sum is an upper bound on the bytes the buffer holds at
     /// any moment (the peak), never below it: an output of `n` bytes needs between `n` and about
-    /// `3 n` (the growth is geometric). The charge is made before the allocation, so a call
+    /// `3 n` (the growth is geometric), and one of several frames up to about `4 n`. The charge
+    /// is made before the allocation, so a call
     /// that would pass the budget fails without allocating.
     ///
     /// What it covers: every allocation that grows with the input in one call. That is the

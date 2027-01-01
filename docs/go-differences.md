@@ -20,7 +20,25 @@ zstd-go decodes the frames of an input one after another and uses no goroutines.
 decodes the frames of an input of several frames on up to `Limits::max_threads` threads when
 their output fits the buffer without growing ([threading.md](threading.md)). The output, the
 error (the one of the first frame that fails) and the `max_alloc` charges of the output buffer
-are Go's for every thread count; `max_threads = 1` is Go's serial loop.
+are the serial loop's for every thread count; `max_threads = 1` is that loop alone.
+
+## Growth of the output
+
+Two cases where zstd-go fails and this crate decodes:
+
+- Go cuts each growth of the output to the end of the frame, so an input of many frames charges
+  its memory limit (and copies) a sum that grows with the square of the number of frames. Here the
+  buffer at least doubles for a frame after the first one with output, or takes what is left of
+  `max_alloc` ([limits.md](limits.md)). The charges of an input of one frame are Go's. Those of an
+  input of several frames differ, in rare cases to more than Go's (at most about four times the
+  output).
+- A frame with a content size does not bound a compressed block to 128 KiB or to its window. Go
+  gives such a block the room that happens to be there, so the result (corrupt input or the
+  output) depends on the capacity of `dst`. Here the output grows and the block is decoded again,
+  which gives what libzstd's one-shot `ZSTD_decompress` gives with a `dst` of the content size. The
+  error is `AllocLimit` where that growth does not fit `max_alloc`, and `OutputLimit` in
+  `decode_to_slice` where the content size does not fit `dst`. The parity inputs that show it are
+  in `tests/parity/known-differences.txt`.
 
 ## Errors
 

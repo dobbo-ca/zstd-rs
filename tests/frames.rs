@@ -426,3 +426,81 @@ fn failed_decode_restores_capacity() {
     assert!(v.is_empty());
     assert_eq!(v.capacity(), grown.capacity());
 }
+
+/// The growth is geometric over the frames of an input too: 64 frames of 128 KiB (8 MiB) fit `3 n`,
+/// and small frames after one that just passed a doubling fit the `4 n` of docs/limits.md.
+#[test]
+fn many_frames_grow_geometrically() {
+    let after_big = [rle_frame(65), rle_frame(1), rle_frame(1)].concat();
+    for (src, blocks, k) in [(rle_frame(1).repeat(64), 64, 3), (after_big, 67, 4)] {
+        let n = blocks << 17;
+        let limits = Limits {
+            max_alloc: k * n,
+            ..LIM
+        };
+        let mut dst = Vec::new();
+        let mut d = Decoder::new(&LIM).unwrap();
+        let r = d.decode_all_into(&mut dst, &src, &limits, &NO_CANCEL);
+        assert_eq!(r.map(|()| dst.len()), Ok(n));
+    }
+}
+
+/// A frame with a content size does not bound a compressed block to 128 KiB (libzstd's one-shot
+/// `ZSTD_decompress` accepts this frame): it decodes whatever room `dst` has to begin with.
+#[test]
+fn big_compressed_block_in_any_dst() {
+    // 16 sequences that each copy 1 literal and then 65539 bytes at offset 1.
+    let n = 16 * 65540;
+    let mut src = vec![0x28, 0xB5, 0x2F, 0xFD, 0xA0];
+    src.extend_from_slice(&(n as u32).to_le_bytes());
+    src.extend_from_slice(&[(55 << 3 | 5) as u8, (55 >> 5) as u8, 0]); // last, compressed, 55 bytes
+    src.push(16 << 3); // 16 raw literals
+    src.extend_from_slice(&[7; 16]);
+    src.extend_from_slice(&[16, 0x54, 1, 0, 52]); // 16 sequences, RLE: ll code 1, of 0, ml 52
+    src.extend_from_slice(&[0; 32]); // the extra bits of the match lengths
+    src.push(1); // the end mark of the bitstream
+    let want = vec![7u8; n];
+
+    let mut d = Decoder::new(&LIM).unwrap();
+    let mut buf = vec![0; n];
+    assert_eq!(d.decode_to_slice(&mut buf, &src, &LIM, &NO_CANCEL), Ok(n));
+    assert!(buf == want);
+    // czi cuts a frame larger than dst.
+    let mut c = zstd::czi::Decoder::new(&LIM).unwrap();
+    let cut = c.decode(
+        &mut buf[..n - 2],
+        &src,
+        zstd::czi::ZSTD0,
+        zstd::czi::GRAY16,
+        &LIM,
+        &NO_CANCEL,
+    );
+    let all = zstd::decode_all(&src, &LIM, &NO_CANCEL).map(|v| v == want);
+    assert_eq!((all, cut), (Ok(true), Ok(())));
+}
+
+/// A block that is decoded again starts from the repeat offsets of the block before it: here the
+/// match fits the first growth of `dst` and the literals after it do not.
+#[test]
+fn big_compressed_block_keeps_repeat_offsets() {
+    // 8 literals, 131000 bytes at the second repeat offset (4), 200 literals.
+    let lits: Vec<u8> = (1..=208).collect();
+    let mut want = lits[..8].to_vec();
+    want.extend(lits[4..8].iter().cycle().take(131_000));
+    want.extend_from_slice(&lits[8..]);
+    let mut src = vec![0x28, 0xB5, 0x2F, 0xFD, 0xA0];
+    src.extend_from_slice(&(want.len() as u32).to_le_bytes());
+    src.extend_from_slice(&[(218 << 3 | 5) as u8, (218 >> 5) as u8, 0]); // last, compressed, 218 bytes
+    src.extend_from_slice(&[4, 208 >> 4]); // 208 raw literals
+    src.extend_from_slice(&lits);
+    src.extend_from_slice(&[1, 0x54, 8, 1, 52]); // 1 sequence, RLE: ll code 8, of 1, ml 52
+    // The end mark, a 0 bit for the offset, 16 extra bits of the match length.
+    src.extend_from_slice(&(1u32 << 17 | (131_000 - 65_539)).to_le_bytes()[..3]);
+
+    let mut buf = vec![0; want.len()];
+    let mut d = Decoder::new(&LIM).unwrap();
+    let r = d.decode_to_slice(&mut buf, &src, &LIM, &NO_CANCEL);
+    assert_eq!((r, buf == want), (Ok(want.len()), true));
+    let all = zstd::decode_all(&src, &LIM, &NO_CANCEL).map(|v| v == want);
+    assert_eq!(all, Ok(true));
+}

@@ -24,15 +24,15 @@ pub(crate) struct HufTable {
 const FAST_LOG: usize = 11;
 
 impl HufTable {
-    pub fn new() -> Box<Self> {
-        Box::new(Self {
+    pub fn new() -> Self {
+        Self {
             x1: [0; 1 << 12],
             x2: [0; 1 << 12],
             log: 0,
             double: false,
             weight: [0; 256],
             rank_val: [0; 13],
-        })
+        }
     }
 
     /// Ports `HUF_readStats`. It fills `weight` and `rank_val` and returns the bytes read, the

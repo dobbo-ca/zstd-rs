@@ -4,7 +4,8 @@
 //! Decode only: no dictionaries, no legacy formats, no streaming reader. The output of a decode
 //! that succeeds, and the class of the error of one that fails, equal zstd-go's, with these
 //! exceptions: [`Error::OutputLimit`] and [`Error::OutOfMemory`] have no Go counterpart (Go has no
-//! output limit), and the guess of a frame without a content size is cut to `max_output`. A
+//! output limit), the guess of a frame without a content size is cut to `max_output`, and the output
+//! buffer grows further than Go's (docs/go-differences.md, "Growth of the output"). A
 //! failed decode appends nothing. Every entry point takes [`Limits`] and a cancel flag, the
 //! constructors included: a decoder's fixed tables (about 200 KiB) must fit `max_alloc`.
 //!
@@ -126,8 +127,8 @@ const TABLES: usize = LIT + size_of::<HufTable>() + size_of::<SeqTables>();
 pub struct Decoder {
     /// Literals regenerated for the current block, plus wildcopy read slack.
     lit: Vec<u8>,
-    huf: Box<HufTable>,
-    seq: Box<SeqTables>,
+    huf: Box<[HufTable; 1]>,
+    seq: Box<[SeqTables; 1]>,
     rep: [u64; 3],
     /// A Huffman table exists for treeless literals.
     lit_ok: bool,
@@ -158,8 +159,8 @@ impl Decoder {
         lit.resize(LIT, 0);
         Ok(Self {
             lit,
-            huf: HufTable::new(),
-            seq: SeqTables::new(),
+            huf: try_box(HufTable::new())?,
+            seq: try_box(SeqTables::new())?,
             rep: [1, 4, 8],
             lit_ok: false,
             fse_ok: false,
@@ -284,4 +285,12 @@ pub fn decode_all(src: &[u8], limits: &Limits, cancel: &AtomicBool) -> Result<Ve
     let mut dst = Vec::new();
     Decoder::new(limits)?.decode_into(&mut dst, src, limits, cancel, TABLES)?;
     Ok(dst)
+}
+
+/// A table in a box of its own, or [`Error::OutOfMemory`] where `Box::new` would abort.
+fn try_box<T>(t: T) -> Result<Box<[T; 1]>, Error> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(1).map_err(|_| Error::OutOfMemory)?;
+    v.push(t);
+    v.try_into().map_err(|_| Error::OutOfMemory)
 }
